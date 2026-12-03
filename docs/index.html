@@ -374,6 +374,35 @@
     }
     .text > :first-child { margin-top: 0; }
     .text > :last-child { margin-bottom: 0; }
+    /* Selector de día */
+    .day-picker {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 0.5rem 1.25rem;
+      margin-bottom: 0.5rem;
+    }
+    .day-picker input {
+      padding: 0.4rem 0.6rem;
+      font: inherit;
+      font-size: 1rem;
+      color: var(--text);
+      background: transparent;
+      border: 1px solid var(--line);
+      border-radius: 0.5rem;
+    }
+    .day-picker input:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+    .day-step {
+      padding: 0.25rem 0;
+      font-size: 0.9375rem;
+      font-weight: 700;
+      color: var(--accent);
+      text-decoration: none;
+    }
+    .day-step:hover { text-decoration: underline; }
+    .day-step:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: 2px; }
+    .day-step[aria-disabled="true"] { color: var(--muted); pointer-events: none; }
+    .day-label { margin: 0 0 1.25rem; color: var(--muted); font-size: 0.9375rem; text-transform: capitalize; }
   </style>
 </head>
 <body>
@@ -394,6 +423,7 @@
             {{ randomLoading ? 'Buscando…' : '🎲 Post aleatorio' }}
           </button>
           <a class="tool" :href="hoyUrl" @click="openView('hoy', $event)">📅 Un día como hoy</a>
+          <a class="tool" :href="diaUrl(todayStr)" @click="openView('dia', $event)">🗓️ Elegir un día</a>
           <a class="tool" :href="tagsUrl" @click="openView('tags', $event)">#️⃣ Etiquetas</a>
         </div>
       </header>
@@ -403,6 +433,7 @@
           <p v-if="tag">Publicaciones con <strong class="hl">#{{ tag }}</strong></p>
           <p v-else-if="postId">Publicación individual</p>
           <p v-else-if="view === 'hoy'">Un día como hoy</p>
+          <p v-else-if="view === 'dia'">Un día concreto</p>
           <p v-else>Etiquetas</p>
           <a :href="baseUrl" @click.prevent="clearFilter">Ver todos</a>
         </div>
@@ -413,6 +444,19 @@
           <a :href="hoyUrlFor('anios')" :class="{ active: hoyMode === 'anios' }"
             @click="setHoyMode('anios', $event)">Años anteriores</a>
         </nav>
+
+        <template v-if="view === 'dia'">
+          <div class="day-picker">
+            <input type="date" aria-label="Elegir día" :value="dia" :max="todayStr"
+                  @change="pickDay($event.target.value)" />
+            <template v-if="dia">
+              <a class="day-step" :href="diaUrl(prevDay)" @click="openDay(prevDay, $event)">← Anterior</a>
+              <a class="day-step" :href="diaUrl(nextDay)" :aria-disabled="dia >= todayStr ? 'true' : null"
+                @click="openDay(nextDay, $event)">Siguiente →</a>
+            </template>
+          </div>
+          <p v-if="dia" class="day-label">{{ diaLabel }}</p>
+        </template>
 
         <p v-if="loading" class="state" role="status">Cargando…</p>
         <p v-else-if="error" class="state error" role="alert">{{ error }}</p>
@@ -429,6 +473,7 @@
 
         <p v-else-if="!posts.length" class="state">
           {{ postId ? 'Esta publicación no existe.'
+            : view === 'dia' ? (dia ? 'No hay publicaciones este día.' : 'Elige un día.')
             : view === 'hoy' ? (hoyMode === 'anios'
               ? 'No hay publicaciones de este día en años anteriores.'
               : 'No hay publicaciones de este día en meses anteriores.')
@@ -619,12 +664,13 @@
       const q = new URLSearchParams(location.search)
 
       const post = q.get('post') || ''
-      if (POST_ID_RE.test(post)) return { tag: '', post, view: '', mode: 'meses' }
-      if (q.has('hoy')) return { tag: '', post: '', view: 'hoy', mode: q.get('hoy') === 'anios' ? 'anios' : 'meses' }
-      if (q.has('etiquetas')) return { tag: '', post: '', view: 'tags', mode: 'meses' }
+      if (POST_ID_RE.test(post)) return { tag: '', post, view: '', mode: 'meses', dia: '' }
+      if (q.has('dia')) return { tag: '', post: '', view: 'dia', mode: 'meses', dia: validDay(q.get('dia')) }
+      if (q.has('hoy')) return { tag: '', post: '', view: 'hoy', mode: q.get('hoy') === 'anios' ? 'anios' : 'meses', dia: '' }
+      if (q.has('etiquetas')) return { tag: '', post: '', view: 'tags', mode: 'meses', dia: '' }
 
       const t = (q.get('tag') || '').replace(/^#/, '').toLowerCase()
-      return { tag: t.length <= 64 && TAG_VALID.test(t) ? t : '', post: '', view: '', mode: 'meses' }
+      return { tag: t.length <= 64 && TAG_VALID.test(t) ? t : '', post: '', view: '', mode: 'meses', dia: '' }
     }
 
 
@@ -634,6 +680,41 @@
     const tagsUrl = `${baseUrl}?etiquetas`
     const tagUrl = (t) => `${baseUrl}?tag=${encodeURIComponent(t.toLowerCase())}`
     const postUrl = (id) => `${baseUrl}?post=${encodeURIComponent(id)}`
+
+    const TZ = 'Europe/Madrid'
+    const dayFmt = new Intl.DateTimeFormat('en-CA', { timeZone: TZ, year: 'numeric', month: '2-digit', day: '2-digit' })
+    const diaLabelFmt = new Intl.DateTimeFormat('es-ES', { dateStyle: 'full', timeZone: 'UTC' })
+
+    const validDay = (s) =>
+      /^\d{4}-\d{2}-\d{2}$/.test(s || '') && new Date(s + 'T00:00:00Z').toISOString().slice(0, 10) === s
+        ? s : ''
+
+    function shiftDay(s, n) {
+      const d = new Date(s + 'T00:00:00Z')
+      d.setUTCDate(d.getUTCDate() + n)
+      return d.toISOString().slice(0, 10)
+    }
+
+    // Offset (ms) de la zona horaria en un instante dado
+    function tzOffsetMs(date) {
+      const p = Object.fromEntries(
+        new Intl.DateTimeFormat('en-US', {
+          timeZone: TZ, hourCycle: 'h23', year: 'numeric', month: '2-digit', day: '2-digit',
+          hour: '2-digit', minute: '2-digit', second: '2-digit'
+        }).formatToParts(date).map(x => [x.type, x.value])
+      )
+      return Date.UTC(p.year, p.month - 1, p.day, p.hour, p.minute, p.second) - date.getTime()
+    }
+
+    // Instante en que empieza el día "YYYY-MM-DD" en Madrid (respeta el cambio de hora)
+    function dayStart(s) {
+      const [y, m, d] = s.split('-').map(Number)
+      const guess = Date.UTC(y, m - 1, d)
+      const t = guess - tzOffsetMs(new Date(guess))
+      return new Date(guess - tzOffsetMs(new Date(t)))
+    }
+
+    const diaUrl = (d) => d ? `${baseUrl}?dia=${d}` : `${baseUrl}?dia`
 
     // Clic normal (los modificadores dejan que el navegador abra otra pestaña)
     const isPlainClick = (e) => !(e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey)
@@ -657,8 +738,44 @@
         const tags = ref([])
         const copiedId = ref(null)       // post cuyo enlace se acaba de copiar
 
+        const dia = ref(initial.dia)
+        const todayStr = dayFmt.format(new Date())
+        const prevDay = Vue.computed(() => dia.value ? shiftDay(dia.value, -1) : '')
+        const nextDay = Vue.computed(() => dia.value && dia.value < todayStr ? shiftDay(dia.value, 1) : '')
+        const diaLabel = Vue.computed(() => dia.value ? diaLabelFmt.format(new Date(dia.value + 'T00:00:00Z')) : '')
+
         let gen = 0                      // descarta respuestas de consultas obsoletas
         let copiedTimer
+
+        function go(t, p, url, v = '', m = hoyMode.value, d = '') {
+          if (t === tag.value && p === postId.value && v === view.value && m === hoyMode.value && d === dia.value) return
+          history.pushState(null, '', url)
+          tag.value = t
+          postId.value = p
+          view.value = v
+          hoyMode.value = m
+          dia.value = d
+          window.scrollTo(0, 0)
+          reload()
+        }
+
+        function openView(v, e) {
+          if (!isPlainClick(e)) return
+          e.preventDefault()
+          if (v === 'dia') return go('', '', diaUrl(todayStr), 'dia', 'meses', todayStr)
+          go('', '', v === 'hoy' ? hoyUrl : tagsUrl, v, 'meses')
+        }
+
+        function openDay(d, e) {
+          if (!d || !isPlainClick(e)) return
+          e.preventDefault()
+          go('', '', diaUrl(d), 'dia', 'meses', d)
+        }
+
+        function pickDay(v) {
+          if (!validDay(v)) return
+          go('', '', diaUrl(v), 'dia', 'meses', v)
+        }
 
         // Publicación individual (permalink)
         async function loadOne() {
@@ -700,6 +817,28 @@
           loadingMore.value = false
         }
 
+        async function loadDay() {
+          const myGen = gen
+          if (dia.value) {
+            const start = dayStart(dia.value).toISOString()
+            const end = dayStart(shiftDay(dia.value, 1)).toISOString()
+            const { data, error: err } = await db
+              .from('posts')
+              .select('id, content, created_at')
+              .gte('created_at', start)
+              .lt('created_at', end)
+              .order('created_at', { ascending: true })   // orden cronológico dentro del día
+            if (myGen !== gen) return
+
+            if (err) error.value = 'No se pudieron cargar los posts. Recarga la página para reintentar.'
+            else posts.value = data.map(p => ({ ...p, blocks: parseContent(p.content) }))
+          }
+
+          hasMore.value = false
+          loading.value = false
+          loadingMore.value = false
+        }
+
         async function loadTags() {
           const myGen = gen
           const { data, error: err } = await db.rpc('tag_counts')
@@ -720,6 +859,7 @@
 
           if (postId.value) return loadOne()
           if (view.value === 'hoy') return loadToday()
+          if (view.value === 'dia') return loadDay()
           if (view.value === 'tags') return loadTags()
 
           const myGen = gen
@@ -838,9 +978,10 @@
           copyLink(post.id, url)
         }
 
-        watch([tag, postId, view], ([t, , v]) => {
+        watch([tag, postId, view, dia], ([t, , v, d]) => {
           document.title =
-            v === 'hoy' ? `Un día como hoy · ${SITE_TITLE}`
+            v === 'dia' ? `${d || 'Elegir un día'} · ${SITE_TITLE}`
+            : v === 'hoy' ? `Un día como hoy · ${SITE_TITLE}`
             : v === 'tags' ? `Etiquetas · ${SITE_TITLE}`
             : t ? `#${t} · ${SITE_TITLE}`
             : SITE_TITLE
@@ -950,17 +1091,6 @@
           transition: pulling.value ? 'none' : 'transform 0.2s ease-out, opacity 0.2s'
         }))
 
-        function go(t, p, url, v = '', m = hoyMode.value) {
-          if (t === tag.value && p === postId.value && v === view.value && m === hoyMode.value) return
-          history.pushState(null, '', url)
-          tag.value = t
-          postId.value = p
-          view.value = v
-          hoyMode.value = m
-          window.scrollTo(0, 0)
-          reload()
-        }
-
         function openView(v, e) {
           if (!isPlainClick(e)) return
           e.preventDefault()
@@ -975,11 +1105,13 @@
 
         window.addEventListener('popstate', () => {
           const s = readState()
-          if (s.tag !== tag.value || s.post !== postId.value || s.view !== view.value || s.mode !== hoyMode.value) {
+          if (s.tag !== tag.value || s.post !== postId.value || s.view !== view.value
+              || s.mode !== hoyMode.value || s.dia !== dia.value) {
             tag.value = s.tag
             postId.value = s.post
             view.value = s.view
             hoyMode.value = s.mode
+            dia.value = s.dia
             reload()
           }
         })
@@ -992,7 +1124,8 @@
           openRandom, randomLoading,
           isClamped, canExpand, expand,
           pull, refreshing, wrapStyle, ptrStyle, view, tags, openView, hoyUrl, tagsUrl,
-          hoyMode, setHoyMode, hoyUrlFor
+          hoyMode, setHoyMode, hoyUrlFor,
+          dia, todayStr, prevDay, nextDay, diaLabel, diaUrl, openDay, pickDay
         }
       }
     }).mount('#app')

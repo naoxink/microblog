@@ -377,6 +377,7 @@
 
     function render() {
       rangeBtns.forEach(b => b.setAttribute('aria-pressed', String(b.dataset.g === gran)))
+      canvas.style.cursor = gran === 'day' ? 'pointer' : ''
       buckets = buildBuckets()
       draw()
       summary()
@@ -423,15 +424,27 @@
 
     rangeBtns.forEach(b => b.addEventListener('click', () => { gran = b.dataset.g; render() }))
 
-    // Hover / toque: muestra el valor de la barra bajo el puntero
-    canvas.addEventListener('pointermove', (e) => {
-      if (!geo) return
+    function barAt(e) {
+      if (!geo) return -1
       const x = e.clientX - canvas.getBoundingClientRect().left
       const i = Math.floor((x - geo.padL) / geo.slot)
-      if (i < 0 || i >= geo.n) { summary(); return }
+      return i >= 0 && i < geo.n ? i : -1
+    }
+
+    canvas.addEventListener('pointermove', (e) => {
+      const i = barAt(e)
+      if (i < 0) { summary(); return }
       const [k, c] = buckets[i]
-      infoEl.textContent = `${fullLabel(k)} · ${posts(c)}`
+      infoEl.textContent = `${fullLabel(k)} · ${posts(c)}` + (gran === 'day' ? ' · clic para ver' : '')
     })
+
+    // Con agrupación por día, abre ese día en la web pública (pestaña nueva)
+    canvas.addEventListener('click', (e) => {
+      if (gran !== 'day') return
+      const i = barAt(e)
+      if (i >= 0) window.open(`./?dia=${buckets[i][0]}`, '_blank', 'noopener')
+    })
+
     canvas.addEventListener('pointerleave', () => { if (days) summary() })
 
     window.addEventListener('resize', () => { if (!statsEl.hidden && days) draw() })
