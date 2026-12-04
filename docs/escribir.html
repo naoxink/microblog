@@ -28,6 +28,8 @@
 
     *, *::before, *::after { box-sizing: border-box; }
 
+    [hidden] { display: none !important; }
+
     html { -webkit-text-size-adjust: 100%; }
 
     body {
@@ -148,7 +150,30 @@
     .state.ok { color: var(--accent); }
     .state.error { color: var(--danger); }
 
-    .stats { margin-top: 4rem; }
+    /* Sesión iniciada: correo y botón para salir */
+    .session {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: baseline;
+      gap: 0 1rem;
+      margin: 2.5rem 0 0;
+      font-size: 0.9375rem;
+      color: var(--muted);
+      overflow-wrap: anywhere;
+    }
+
+    .link-btn {
+      padding: 0.25rem 0;
+      font-size: 0.9375rem;
+      color: var(--accent);
+      background: none;
+      border: 0;
+      border-radius: 2px;
+    }
+    .link-btn:hover { filter: none; text-decoration: underline; }
+    .link-btn:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+
+    .stats { margin-top: 3rem; }
     .stats h2 { margin: 0 0 1rem; font-size: 1.125rem; font-weight: 700; }
 
     .range { display: flex; gap: 1.25rem; margin-bottom: 1rem; }
@@ -175,48 +200,85 @@
     </header>
 
     <main>
-      <form id="form" autocomplete="off" novalidate>
+      <!-- Inicio de sesión: solo se ve si no hay sesión guardada -->
+      <form id="login" autocomplete="on" novalidate hidden>
         <div class="field">
-          <label for="token">Token</label>
-          <!-- Sin name y con autocomplete desactivado para que el navegador no lo guarde -->
-          <input id="token" type="password" autocomplete="new-password"
+          <label for="email">Correo</label>
+          <input id="email" name="email" type="email" autocomplete="username"
                  autocapitalize="off" autocorrect="off" spellcheck="false" />
         </div>
 
         <div class="field">
-          <label for="content">Publicación</label>
-          <textarea id="content" rows="6" autocomplete="off" required></textarea>
+          <label for="password">Contraseña</label>
+          <input id="password" name="password" type="password" autocomplete="current-password" />
         </div>
 
         <div class="actions">
-          <span id="count" class="count">0 / 5000</span>
-          <button id="send" type="submit">Enviar</button>
+          <span></span>
+          <button id="login-send" type="submit">Entrar</button>
         </div>
 
-        <p id="state" class="state" role="status" aria-live="polite"></p>
+        <p id="login-state" class="state" role="status" aria-live="polite"></p>
       </form>
 
-      <section id="stats" class="stats" hidden aria-labelledby="stats-title">
-        <h2 id="stats-title">Publicaciones a lo largo del tiempo</h2>
-        <div class="range" role="group" aria-label="Agrupar por">
-          <button type="button" data-g="day" aria-pressed="false">Día</button>
-          <button type="button" data-g="week" aria-pressed="false">Semana</button>
-          <button type="button" data-g="month" aria-pressed="false">Mes</button>
-        </div>
-        <canvas id="chart" role="img" aria-label="Gráfica de barras con el número de publicaciones por periodo"></canvas>
-        <p id="chart-info" class="state" aria-live="polite"></p>
-      </section>
+      <!-- Editor y gráfica: solo con sesión -->
+      <div id="writer" hidden>
+        <form id="form" autocomplete="off" novalidate>
+          <div class="field">
+            <label for="content">Publicación</label>
+            <textarea id="content" rows="6" autocomplete="off" required></textarea>
+          </div>
 
+          <div class="actions">
+            <span id="count" class="count">0 / 5000</span>
+            <button id="send" type="submit">Enviar</button>
+          </div>
+
+          <p id="state" class="state" role="status" aria-live="polite"></p>
+        </form>
+
+        <section id="stats" class="stats" hidden aria-labelledby="stats-title">
+          <h2 id="stats-title">Publicaciones a lo largo del tiempo</h2>
+          <div class="range" role="group" aria-label="Agrupar por">
+            <button type="button" data-g="day" aria-pressed="false">Día</button>
+            <button type="button" data-g="week" aria-pressed="false">Semana</button>
+            <button type="button" data-g="month" aria-pressed="false">Mes</button>
+          </div>
+          <canvas id="chart" role="img" aria-label="Gráfica de barras con el número de publicaciones por periodo"></canvas>
+          <p id="chart-info" class="state" aria-live="polite"></p>
+        </section>
+
+        <p class="session">
+          <span id="who"></span>
+          <button id="logout" type="button" class="link-btn">Salir</button>
+        </p>
+      </div>
     </main>
   </div>
 
+  <!-- Supabase (UMD) por CDN, igual que en index.html -->
+  <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+
   <script>
-    // URL de la función en Vercel (está en otro dominio que esta web)
-    const API_URL = 'https://microblog-eosin.vercel.app/api/insert-post'
+    // Claves PÚBLICAS: seguras porque RLS decide quién puede leer e insertar
+    const SUPABASE_URL = 'https://bvcyenlkdutehkgevrhd.supabase.co'
+    const SUPABASE_ANON_KEY = 'sb_publishable_ZoATFrL7M2UimgxKVPtANg_67VPQq-m'
     const MAX = 5000
 
+    // La sesión se guarda y se renueva sola en el almacenamiento del navegador
+    const db = window.supabase.createClient(SUPABASE_URL, SUPABASE_ANON_KEY)
+
+    const loginEl = document.getElementById('login')
+    const emailEl = document.getElementById('email')
+    const passwordEl = document.getElementById('password')
+    const loginSendEl = document.getElementById('login-send')
+    const loginStateEl = document.getElementById('login-state')
+
+    const writerEl = document.getElementById('writer')
+    const whoEl = document.getElementById('who')
+    const logoutEl = document.getElementById('logout')
+
     const form = document.getElementById('form')
-    const tokenEl = document.getElementById('token')
     const contentEl = document.getElementById('content')
     const sendEl = document.getElementById('send')
     const countEl = document.getElementById('count')
@@ -225,6 +287,11 @@
     function setState(msg, kind = '') {
       stateEl.textContent = msg
       stateEl.className = 'state' + (kind ? ' ' + kind : '')
+    }
+
+    function setLoginState(msg, kind = '') {
+      loginStateEl.textContent = msg
+      loginStateEl.className = 'state' + (kind ? ' ' + kind : '')
     }
 
     function updateCount() {
@@ -246,8 +313,75 @@
       }
     })
 
-    // ---- Gráfica de publicaciones (solo con token válido) ----
-    const STATS_URL = 'https://microblog-eosin.vercel.app/api/post-stats'
+    // ---- Sesión ----
+    let signedIn = null   // null = aún sin comprobar
+
+    // Muestra el login o el editor según haya sesión. Los eventos de renovación
+    // del token (TOKEN_REFRESHED) no cambian nada: solo importa entrar o salir.
+    function applySession(session) {
+      const on = !!session
+      if (on === signedIn) return
+      signedIn = on
+
+      loginEl.hidden = on
+      writerEl.hidden = !on
+
+      if (on) {
+        whoEl.textContent = session.user.email || ''
+        setLoginState('')
+        // No se hacen llamadas a Supabase dentro del propio callback de auth
+        setTimeout(loadStats, 0)
+      } else {
+        hideStats()
+        setState('')
+      }
+    }
+
+    // Se dispara al cargar (INITIAL_SESSION), al entrar y al salir
+    db.auth.onAuthStateChange((_event, session) => applySession(session))
+
+    loginEl.addEventListener('submit', async (e) => {
+      e.preventDefault()
+      if (loginSendEl.disabled) return
+
+      const email = emailEl.value.trim()
+      const password = passwordEl.value
+
+      if (!email || !password) { setLoginState('Escribe el correo y la contraseña.', 'error'); return }
+
+      loginSendEl.disabled = true
+      setLoginState('Entrando…')
+
+      try {
+        const { error } = await db.auth.signInWithPassword({ email, password })
+        if (error) {
+          setLoginState(
+            error.status === 429 ? 'Demasiados intentos. Inténtalo más tarde.'
+            : error.status === 400 ? 'Correo o contraseña incorrectos.'
+            : (error.message || 'No se pudo iniciar sesión.'),
+            'error'
+          )
+        } else {
+          passwordEl.value = ''
+          setTimeout(() => contentEl.focus(), 0)
+        }
+      } catch {
+        setLoginState('No se pudo conectar con Supabase.', 'error')
+      } finally {
+        loginSendEl.disabled = false
+      }
+    })
+
+    logoutEl.addEventListener('click', async () => {
+      await db.auth.signOut()
+    })
+
+    // ---- Gráfica de publicaciones (solo con sesión) ----
+    const PAGE = 1000 // Supabase devuelve como máximo 1000 filas por consulta
+    // en-CA formatea como YYYY-MM-DD
+    const dayFmt = new Intl.DateTimeFormat('en-CA', {
+      timeZone: 'Europe/Madrid', year: 'numeric', month: '2-digit', day: '2-digit'
+    })
 
     const statsEl = document.getElementById('stats')
     const canvas = document.getElementById('chart')
@@ -377,7 +511,6 @@
 
     function render() {
       rangeBtns.forEach(b => b.setAttribute('aria-pressed', String(b.dataset.g === gran)))
-      canvas.style.cursor = gran === 'day' ? 'pointer' : ''
       buckets = buildBuckets()
       draw()
       summary()
@@ -389,27 +522,37 @@
       days = null
     }
 
+    // Pide solo las fechas (la lectura es pública), paginando, y las cuenta por día
+    async function fetchDays() {
+      const counts = {}
+      for (let from = 0; ; from += PAGE) {
+        const { data, error } = await db
+          .from('posts')
+          .select('created_at')
+          .order('created_at', { ascending: true })
+          .order('id', { ascending: true }) // desempate estable para paginar
+          .range(from, from + PAGE - 1)
+        if (error) throw error
+
+        for (const row of data) {
+          const day = dayFmt.format(new Date(row.created_at))
+          counts[day] = (counts[day] || 0) + 1
+        }
+        if (data.length < PAGE) break
+      }
+      return counts
+    }
+
     async function loadStats() {
-      const token = tokenEl.value.trim()
-      if (!token) { hideStats(); return }
+      if (!signedIn) { hideStats(); return }
 
       const myGen = ++statsGen
       try {
-        const res = await fetch(STATS_URL, { headers: { 'Authorization': `Bearer ${token}` } })
+        const counts = await fetchDays()
         if (myGen !== statsGen) return
 
-        if (!res.ok) {
-          statsEl.hidden = true
-          days = null
-          if (res.status === 401) setState('Token incorrecto.', 'error')
-          else if (res.status === 429) setState('Demasiados intentos con el token.', 'error')
-          return
-        }
-
-        const data = await res.json()
-        if (myGen !== statsGen) return
-        days = data.days
-        today = data.today
+        days = counts
+        today = dayFmt.format(new Date())
         if (!gran) {
           const first = Object.keys(days).sort()[0] || today
           const span = (new Date(today) - new Date(first)) / 86400000
@@ -424,43 +567,26 @@
 
     rangeBtns.forEach(b => b.addEventListener('click', () => { gran = b.dataset.g; render() }))
 
-    function barAt(e) {
-      if (!geo) return -1
+    // Hover / toque: muestra el valor de la barra bajo el puntero
+    canvas.addEventListener('pointermove', (e) => {
+      if (!geo) return
       const x = e.clientX - canvas.getBoundingClientRect().left
       const i = Math.floor((x - geo.padL) / geo.slot)
-      return i >= 0 && i < geo.n ? i : -1
-    }
-
-    canvas.addEventListener('pointermove', (e) => {
-      const i = barAt(e)
-      if (i < 0) { summary(); return }
+      if (i < 0 || i >= geo.n) { summary(); return }
       const [k, c] = buckets[i]
-      infoEl.textContent = `${fullLabel(k)} · ${posts(c)}` + (gran === 'day' ? ' · clic para ver' : '')
+      infoEl.textContent = `${fullLabel(k)} · ${posts(c)}`
     })
-
-    // Con agrupación por día, abre ese día en la web pública (pestaña nueva)
-    canvas.addEventListener('click', (e) => {
-      if (gran !== 'day') return
-      const i = barAt(e)
-      if (i >= 0) window.open(`./?dia=${buckets[i][0]}`, '_blank', 'noopener')
-    })
-
     canvas.addEventListener('pointerleave', () => { if (days) summary() })
 
     window.addEventListener('resize', () => { if (!statsEl.hidden && days) draw() })
 
-    // El token cambió: la gráfica se oculta hasta validarlo de nuevo (al salir del campo)
-    tokenEl.addEventListener('input', hideStats)
-    tokenEl.addEventListener('change', loadStats)
-
+    // ---- Publicar ----
     form.addEventListener('submit', async (e) => {
       e.preventDefault()
       if (sendEl.disabled) return
 
-      const token = tokenEl.value.trim()
       const content = contentEl.value.trim()
 
-      if (!token) { setState('Falta el token.', 'error'); tokenEl.focus(); return }
       if (!content) { setState('Escribe algo antes de enviar.', 'error'); contentEl.focus(); return }
       if (content.length > MAX) { setState(`Máximo ${MAX} caracteres.`, 'error'); return }
 
@@ -468,33 +594,26 @@
       setState('Enviando…')
 
       try {
-        const res = await fetch(API_URL, {
-          method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-            'Authorization': `Bearer ${token}`
-          },
-          body: JSON.stringify({ content })
-        })
+        // RLS solo deja insertar al usuario autorizado
+        const { error } = await db.from('posts').insert({ content })
 
-        if (res.status === 201) {
-          contentEl.value = ''   // el token se queda tal cual
+        if (!error) {
+          contentEl.value = ''
           updateCount()
           setState('Publicado.', 'ok')
           contentEl.focus()
           loadStats()
-        } else if (res.status === 401) {
-          setState('Token incorrecto.', 'error')
-        } else if (res.status === 429) {
-          const secs = Number(res.headers.get('Retry-After'))
-          setState(secs ? `Demasiados intentos. Reintenta en ${Math.ceil(secs / 60)} min.` : 'Demasiados intentos.', 'error')
+        } else if (error.code === '42501') {
+          setState('No tienes permiso para publicar con esta cuenta.', 'error')
+        } else if (error.code === 'PGRST301' || error.status === 401) {
+          // Sesión caducada o revocada: se vuelve al login
+          setState('La sesión ha caducado. Vuelve a entrar.', 'error')
+          await db.auth.signOut()
         } else {
-          let detail = ''
-          try { detail = (await res.json()).error || '' } catch {}
-          setState(detail || `Error ${res.status}.`, 'error')
+          setState(error.message || 'No se pudo publicar.', 'error')
         }
       } catch {
-        setState('No se pudo conectar con la API.', 'error')
+        setState('No se pudo conectar con Supabase.', 'error')
       } finally {
         sendEl.disabled = false
       }
