@@ -403,6 +403,21 @@
     .day-step:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: 2px; }
     .day-step[aria-disabled="true"] { color: var(--muted); pointer-events: none; }
     .day-label { margin: 0 0 1.25rem; color: var(--muted); font-size: 0.9375rem; text-transform: capitalize; }
+
+    .locked-msg { margin: 0; color: var(--muted); }
+    .unlock { display: flex; flex-wrap: wrap; gap: 0.5rem 0.75rem; align-items: center; margin-top: 0.5rem; }
+    .unlock input {
+      flex: 1 1 10rem;
+      padding: 0.4rem 0.6rem;
+      font: inherit;
+      font-size: 1rem;
+      color: var(--text);
+      background: transparent;
+      border: 1px solid var(--line);
+      border-radius: 0.5rem;
+    }
+    .unlock input:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+    .unlock .state { flex-basis: 100%; font-size: 0.9375rem; }
   </style>
 </head>
 <body>
@@ -483,9 +498,20 @@
 
         <ol v-else class="timeline">
           <li v-for="post in posts" :key="post.id" class="post">
-            <div class="text" :data-id="post.id" :class="{ clamped: isClamped(post.id) }"><component :is="b.quote ? 'blockquote' : 'div'" v-for="(b, bi) in post.blocks" :key="bi" :class="{ quote: b.quote }"><template v-for="(part, i) in b.parts" :key="i"><a v-if="part.tag" class="tag" :class="{ active: part.tag.toLowerCase() === tag }" :href="tagUrl(part.tag)" @click="openTag(part.tag, $event)">{{ part.text }}</a><a v-else-if="part.href" class="link" :class="{ own: part.own }" :href="part.href" target="_blank" rel="noopener noreferrer" :title="part.href">{{ part.text }}</a><template v-else>{{ part.text }}</template></template></component></div>
-            <button v-if="canExpand(post.id)" type="button" class="expand-btn"
+            <div v-if="post.encrypted" class="locked">
+              <p class="locked-msg">🔒 Publicación cifrada</p>
+              <form v-if="unlockId === post.id" class="unlock" @submit.prevent="unlock(post)">
+                <input type="password" v-model="unlockKey" autocomplete="off" aria-label="Clave para descifrar" placeholder="Clave" />
+                <button type="submit" class="expand-btn" :disabled="unlockBusy">{{ unlockBusy ? 'Descifrando…' : 'Descifrar' }}</button>
+                <p v-if="unlockError" class="state error" role="alert">{{ unlockError }}</p>
+              </form>
+              <button v-else type="button" class="expand-btn" @click="openUnlock(post.id)">Descifrar</button>
+            </div>
+            <template v-else>
+              <div class="text" :data-id="post.id" :class="{ clamped: isClamped(post.id) }"><component :is="b.quote ? 'blockquote' : 'div'" v-for="(b, bi) in post.blocks" :key="bi" :class="{ quote: b.quote }"><template v-for="(part, i) in b.parts" :key="i"><a v-if="part.tag" class="tag" :class="{ active: part.tag.toLowerCase() === tag }" :href="tagUrl(part.tag)" @click="openTag(part.tag, $event)">{{ part.text }}</a><a v-else-if="part.href" class="link" :class="{ own: part.own }" :href="part.href" target="_blank" rel="noopener noreferrer" :title="part.href">{{ part.text }}</a><template v-else>{{ part.text }}</template></template></component></div>
+              <button v-if="canExpand(post.id)" type="button" class="expand-btn"
                     aria-expanded="false" @click="expand(post.id)">Ver completa</button>
+            </template>
             <div class="meta">
               <a class="permalink" :href="postUrl(post.id)" @click="openPost(post.id, $event)">
                 <time :datetime="post.created_at" :title="fullDate(post.created_at)">{{ displayDate(post.created_at) }}</time>
@@ -494,6 +520,7 @@
                       aria-live="polite" @click="share(post)">
                 {{ copiedId === post.id ? 'Enlace copiado' : 'Compartir' }}
               </button>
+              <button v-if="post.decrypted" type="button" class="share-btn" @click="relock(post)">Ocultar</button>
             </div>
           </li>
         </ol>
@@ -518,6 +545,7 @@
   <!-- Vue 3 (build global) y Supabase (UMD) por CDN -->
   <script src="https://unpkg.com/vue@3.5/dist/vue.global.prod.js"></script>
   <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+  <script src="cifrado.js"></script>
 
   <script>
     // Claves PÚBLICAS: seguras porque RLS solo permite SELECT
@@ -557,6 +585,7 @@
 
     // Texto en una sola línea y recortado (para títulos y para compartir)
     function excerpt(text, max) {
+      if (mbCrypto.isEncrypted(text)) return 'Publicación cifrada'
       const one = text.replace(/^> /gm, '').replace(/\s+/g, ' ').trim()
       return one.length > max ? one.slice(0, max - 1) + '…' : one
     }
@@ -625,6 +654,11 @@
       if (last < text.length) parseHashtags(text.slice(last), parts)
       return parts
     }
+
+    // Los posts cifrados no se parsean: se muestran bloqueados hasta descifrarlos
+    const mkPost = (p) => mbCrypto.isEncrypted(p.content)
+      ? { ...p, encrypted: true, blocks: [] }
+      : { ...p, blocks: parseContent(p.content) }
 
     // ---- Citas ----
     // Una cita empieza en una línea que empiece por "> " y dura hasta la primera línea
@@ -791,7 +825,7 @@
           if (err && err.code !== '22P02') {
             error.value = 'No se pudo cargar la publicación. Recarga la página para reintentar.'
           } else if (data) {
-            posts.value = [{ ...data, blocks: parseContent(data.content) }]
+            posts.value = [mkPost(data)]
             document.title = `${excerpt(data.content, 60)} · ${SITE_TITLE}`
           }
 
@@ -810,7 +844,7 @@
           if (myGen !== gen) return
 
           if (err) error.value = 'No se pudieron cargar los posts. Recarga la página para reintentar.'
-          else posts.value = data.map(p => ({ ...p, blocks: parseContent(p.content) }))
+          else posts.value = data.map(mkPost)
 
           hasMore.value = false
           loading.value = false
@@ -831,7 +865,7 @@
             if (myGen !== gen) return
 
             if (err) error.value = 'No se pudieron cargar los posts. Recarga la página para reintentar.'
-            else posts.value = data.map(p => ({ ...p, blocks: parseContent(p.content) }))
+            else posts.value = data.map(mkPost)
           }
 
           hasMore.value = false
@@ -889,7 +923,7 @@
             else error.value = 'No se pudieron cargar los posts. Recarga la página para reintentar.'
           } else {
             hasMore.value = data.length > PAGE_SIZE
-            const page = data.slice(0, PAGE_SIZE).map(p => ({ ...p, blocks: parseContent(p.content) }))
+            const page = data.slice(0, PAGE_SIZE).map(mkPost)
             if (fresh) posts.value = page
             else posts.value.push(...page)
           }
@@ -986,6 +1020,45 @@
             : t ? `#${t} · ${SITE_TITLE}`
             : SITE_TITLE
         }, { immediate: true })
+
+        const unlockId = ref(null)
+        const unlockKey = ref('')
+        const unlockBusy = ref(false)
+        const unlockError = ref('')
+
+        function openUnlock(id) {
+          unlockId.value = id
+          unlockKey.value = ''
+          unlockError.value = ''
+          Vue.nextTick(() => document.querySelector('.unlock input')?.focus())
+        }
+
+        async function unlock(post) {
+          if (unlockBusy.value) return
+          if (!unlockKey.value) { unlockError.value = 'Escribe la clave.'; return }
+          unlockBusy.value = true
+          unlockError.value = ''
+          try {
+            const plain = await mbCrypto.decrypt(post.content, unlockKey.value)
+            post.blocks = parseContent(plain)
+            post.encrypted = false
+            post.decrypted = true
+            unlockId.value = null
+            unlockKey.value = ''
+            await Vue.nextTick()
+            measure() // para que el colapso de posts largos se calcule con el texto ya visible
+          } catch (e) {
+            unlockError.value = e.message === 'bad-key' ? 'Clave incorrecta.' : 'No se pudo descifrar esta publicación.'
+          } finally {
+            unlockBusy.value = false
+          }
+        }
+
+        function relock(post) {
+          post.blocks = []
+          post.decrypted = false
+          post.encrypted = true
+        }
 
         const showTop = ref(false)
         const onScroll = () => { showTop.value = window.scrollY > 600 }
@@ -1091,12 +1164,6 @@
           transition: pulling.value ? 'none' : 'transform 0.2s ease-out, opacity 0.2s'
         }))
 
-        function openView(v, e) {
-          if (!isPlainClick(e)) return
-          e.preventDefault()
-          go('', '', v === 'hoy' ? hoyUrl : tagsUrl, v, 'meses')
-        }
-
         function setHoyMode(m, e) {
           if (!isPlainClick(e)) return
           e.preventDefault()
@@ -1125,7 +1192,8 @@
           isClamped, canExpand, expand,
           pull, refreshing, wrapStyle, ptrStyle, view, tags, openView, hoyUrl, tagsUrl,
           hoyMode, setHoyMode, hoyUrlFor,
-          dia, todayStr, prevDay, nextDay, diaLabel, diaUrl, openDay, pickDay
+          dia, todayStr, prevDay, nextDay, diaLabel, diaUrl, openDay, pickDay,
+          unlockId, unlockKey, unlockBusy, unlockError, openUnlock, unlock, relock
         }
       }
     }).mount('#app')

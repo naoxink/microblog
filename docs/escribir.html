@@ -191,6 +191,27 @@
 
     #chart { display: block; width: 100%; height: 220px; touch-action: pan-y; }
     .stats .state { margin-top: 0.75rem; }
+
+    .check {
+      display: flex;
+      align-items: center;
+      gap: 0.6rem;
+      margin: 0;
+      font-weight: 400;
+      color: var(--text);
+      cursor: pointer;
+    }
+    .check input {
+      display: inline-block;
+      width: 1.1rem;
+      height: 1.1rem;
+      padding: 0;
+      margin: 0;
+      -webkit-appearance: auto;
+      appearance: auto;
+      accent-color: var(--accent);
+    }
+    #enc-fields { margin-top: 2rem; }
   </style>
 </head>
 <body>
@@ -229,6 +250,21 @@
             <textarea id="content" rows="6" autocomplete="off" required></textarea>
           </div>
 
+          <div class="field">
+            <label class="check" for="encrypt"><input id="encrypt" type="checkbox" /> Cifrar con clave</label>
+          </div>
+
+          <div id="enc-fields" hidden>
+            <div class="field">
+              <label for="key">Clave</label>
+              <input id="key" type="password" autocomplete="new-password" />
+            </div>
+            <div class="field">
+              <label for="key2">Repite la clave</label>
+              <input id="key2" type="password" autocomplete="new-password" />
+            </div>
+          </div>
+
           <div class="actions">
             <span id="count" class="count">0 / 5000</span>
             <button id="send" type="submit">Enviar</button>
@@ -258,6 +294,7 @@
 
   <!-- Supabase (UMD) por CDN, igual que en index.html -->
   <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+  <script src="cifrado.js"></script>
 
   <script>
     // Claves PÚBLICAS: seguras porque RLS decide quién puede leer e insertar
@@ -283,6 +320,20 @@
     const sendEl = document.getElementById('send')
     const countEl = document.getElementById('count')
     const stateEl = document.getElementById('state')
+
+    const MIN_KEY = 8
+    const encryptEl = document.getElementById('encrypt')
+    const encFieldsEl = document.getElementById('enc-fields')
+    const keyEl = document.getElementById('key')
+    const key2El = document.getElementById('key2')
+
+    function clearKeys() { keyEl.value = ''; key2El.value = '' }
+
+    encryptEl.addEventListener('change', () => {
+      encFieldsEl.hidden = !encryptEl.checked
+      if (!encryptEl.checked) clearKeys()
+      else keyEl.focus()
+    })
 
     function setState(msg, kind = '') {
       stateEl.textContent = msg
@@ -334,6 +385,7 @@
       } else {
         hideStats()
         setState('')
+        clearKeys()
       }
     }
 
@@ -590,30 +642,50 @@
       if (!content) { setState('Escribe algo antes de enviar.', 'error'); contentEl.focus(); return }
       if (content.length > MAX) { setState(`Máximo ${MAX} caracteres.`, 'error'); return }
 
+      const encrypting = encryptEl.checked
+      if (encrypting) {
+        if (keyEl.value.length < MIN_KEY) {
+          setState(`La clave debe tener al menos ${MIN_KEY} caracteres.`, 'error'); keyEl.focus(); return
+        }
+        if (keyEl.value !== key2El.value) {
+          setState('Las claves no coinciden.', 'error'); key2El.focus(); return
+        }
+      }
+
       sendEl.disabled = true
-      setState('Enviando…')
 
       try {
+        let toSave = content
+        if (encrypting) {
+          setState('Cifrando…')
+          toSave = await mbCrypto.encrypt(content, keyEl.value)
+          if (toSave.length > MAX) {
+            setState('Demasiado largo para cifrar (el texto cifrado ocupa un 35 % más). Acórtalo.', 'error')
+            return
+          }
+        }
+
+        setState('Enviando…')
         // RLS solo deja insertar al usuario autorizado
-        const { error } = await db.from('posts').insert({ content })
+        const { error } = await db.from('posts').insert({ content: toSave })
 
         if (!error) {
           contentEl.value = ''
+          if (encrypting) clearKeys() // el checkbox se queda marcado a propósito
           updateCount()
-          setState('Publicado.', 'ok')
+          setState(encrypting ? 'Publicado (cifrado).' : 'Publicado.', 'ok')
           contentEl.focus()
           loadStats()
         } else if (error.code === '42501') {
           setState('No tienes permiso para publicar con esta cuenta.', 'error')
         } else if (error.code === 'PGRST301' || error.status === 401) {
-          // Sesión caducada o revocada: se vuelve al login
           setState('La sesión ha caducado. Vuelve a entrar.', 'error')
           await db.auth.signOut()
         } else {
           setState(error.message || 'No se pudo publicar.', 'error')
         }
       } catch {
-        setState('No se pudo conectar con Supabase.', 'error')
+        setState('No se pudo publicar.', 'error')
       } finally {
         sendEl.disabled = false
       }
