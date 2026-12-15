@@ -445,6 +445,17 @@
       border: 1px solid var(--accent); border-radius: 999px; cursor: pointer;
     }
     .login .go:disabled { color: var(--muted); background: transparent; border-color: var(--line); cursor: default; }
+    .edit textarea {
+      display: block; width: 100%; min-height: 8rem; padding: 0.5rem 0;
+      font: inherit; color: var(--text); background: transparent;
+      border: 0; border-bottom: 1px solid var(--line); border-radius: 0;
+      outline: none; resize: vertical; overflow-wrap: anywhere;
+    }
+    .edit textarea:focus { border-bottom-color: var(--accent); }
+    .edit-actions { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 1.25rem; margin-top: 0.5rem; }
+    .edit-actions .count { margin-right: auto; font-size: 0.9375rem; color: var(--muted); font-variant-numeric: tabular-nums; }
+    .edit-actions .count.over { color: var(--danger); }
+    .share-btn.danger { color: var(--danger); }
   </style>
 </head>
 <body>
@@ -554,9 +565,20 @@
               <button v-else type="button" class="expand-btn" @click="openUnlock(post.id)">Descifrar</button>
             </div>
             <template v-else>
-              <div class="text" :data-id="post.id" :class="{ clamped: isClamped(post.id) }"><component :is="b.quote ? 'blockquote' : 'div'" v-for="(b, bi) in post.blocks" :key="bi" :class="{ quote: b.quote }"><template v-for="(part, i) in b.parts" :key="i"><a v-if="part.tag" class="tag" :class="{ active: part.tag.toLowerCase() === tag }" :href="tagUrl(part.tag)" @click="openTag(part.tag, $event)">{{ part.text }}</a><a v-else-if="part.href" class="link" :class="{ own: part.own }" :href="part.href" target="_blank" rel="noopener noreferrer" :title="part.href">{{ part.text }}</a><template v-else>{{ part.text }}</template></template></component></div>
-              <button v-if="canExpand(post.id)" type="button" class="expand-btn"
-                    aria-expanded="false" @click="expand(post.id)">Ver completa</button>
+              <form v-if="editId === post.id && user" class="edit" @submit.prevent="saveEdit(post)">
+                <textarea v-model="editText" aria-label="Editar publicación"
+                          @keydown.esc="cancelEdit"
+                          @keydown.ctrl.enter.prevent="saveEdit(post)"
+                          @keydown.meta.enter.prevent="saveEdit(post)"></textarea>
+                <div class="edit-actions">
+                  <span class="count" :class="{ over: editText.trim().length > MAX }">{{ editText.trim().length }} / {{ MAX }}</span>
+                  <button type="submit" class="expand-btn" :disabled="editBusy">{{ editBusy ? 'Guardando…' : 'Guardar' }}</button>
+                  <button type="button" class="expand-btn" style="color: var(--muted)" @click="cancelEdit">Cancelar</button>
+                </div>
+              </form>
+              <template v-else>
+                <!-- aquí van tal cual el <div class="text" ...> y el botón "Ver completa" que ya tienes -->
+              </template>
             </template>
             <div class="meta">
               <a class="permalink" :href="postUrl(post.id)" @click="openPost(post.id, $event)">
@@ -567,7 +589,20 @@
                 {{ copiedId === post.id ? 'Enlace copiado' : 'Compartir' }}
               </button>
               <button v-if="post.decrypted" type="button" class="share-btn" @click="relock(post)">Ocultar</button>
+              <template v-if="user">
+                <button v-if="!post.encrypted && !post.decrypted && editId !== post.id" type="button"
+                        class="share-btn" @click="startEdit(post)">Editar</button>
+                <template v-if="deleteId === post.id">
+                  <span>¿Eliminar?</span>
+                  <button type="button" class="share-btn danger" :disabled="deleteBusy" @click="removePost(post)">
+                    {{ deleteBusy ? 'Eliminando…' : 'Sí, eliminar' }}
+                  </button>
+                  <button type="button" class="share-btn" @click="deleteId = null">No</button>
+                </template>
+                <button v-else type="button" class="share-btn" @click="askDelete(post.id)">Eliminar</button>
+              </template>
             </div>
+            <p v-if="rowError.id === post.id" class="state error" role="alert">{{ rowError.msg }}</p>
           </li>
         </ol>
 
@@ -606,6 +641,7 @@
     const { createApp, ref, watch, onMounted } = Vue
 
     const SITE_TITLE = "naoxink's microblog"
+    const MAX = 5000
 
     const rtf = new Intl.RelativeTimeFormat('es', { numeric: 'auto' })
     const fullFmt = new Intl.DateTimeFormat('es-ES', { dateStyle: 'full', timeStyle: 'short' })
@@ -1275,6 +1311,83 @@
           }
         })
 
+        const editId = ref(null)
+        const editText = ref('')
+        const editBusy = ref(false)
+        const deleteId = ref(null)
+        const deleteBusy = ref(false)
+        const rowError = ref({ id: null, msg: '' })
+
+        const clearRowError = () => { rowError.value = { id: null, msg: '' } }
+
+        function explain(e) {
+          if (e?.code === 'no-rows' || e?.code === '42501') return 'No tienes permiso para hacer esto con esta cuenta.'
+          if (e?.code === 'PGRST301' || e?.status === 401) return 'La sesión ha caducado. Vuelve a entrar.'
+          return e?.message || 'No se pudo completar la operación.'
+        }
+
+        function startEdit(post) {
+          clearRowError()
+          deleteId.value = null
+          editId.value = post.id
+          editText.value = post.content
+          Vue.nextTick(() => document.querySelector('.edit textarea')?.focus())
+        }
+
+        function cancelEdit() { editId.value = null; editText.value = ''; clearRowError() }
+
+        async function saveEdit(post) {
+          if (editBusy.value) return
+          const content = editText.value.trim()
+          if (!content) { rowError.value = { id: post.id, msg: 'El texto no puede estar vacío.' }; return }
+          if (content.length > MAX) { rowError.value = { id: post.id, msg: `Máximo ${MAX} caracteres.` }; return }
+          if (content === post.content) return cancelEdit()
+
+          editBusy.value = true
+          clearRowError()
+          try {
+            const { data, error: err } = await db
+              .from('posts')
+              .update({ content })
+              .eq('id', post.id)
+              .select('id, content, created_at')
+            if (err) throw err
+            if (!data?.length) throw { code: 'no-rows' }   // RLS la bloqueó sin dar error
+
+            const fresh = mkPost(data[0])
+            post.content = fresh.content
+            post.blocks = fresh.blocks
+            cancelEdit()
+            await Vue.nextTick()
+            measure()   // recalcula si ahora es largo/corto
+          } catch (e) {
+            rowError.value = { id: post.id, msg: explain(e) }
+          } finally {
+            editBusy.value = false
+          }
+        }
+
+        function askDelete(id) { clearRowError(); editId.value = null; deleteId.value = id }
+
+        async function removePost(post) {
+          if (deleteBusy.value) return
+          deleteBusy.value = true
+          clearRowError()
+          try {
+            const { data, error: err } = await db.from('posts').delete().eq('id', post.id).select('id')
+            if (err) throw err
+            if (!data?.length) throw { code: 'no-rows' }
+
+            deleteId.value = null
+            if (postId.value) return clearFilter()   // en el permalink ya no queda nada que ver
+            posts.value = posts.value.filter(p => p.id !== post.id)
+          } catch (e) {
+            rowError.value = { id: post.id, msg: explain(e) }
+          } finally {
+            deleteBusy.value = false
+          }
+        }
+
         return {
           posts, loading, loadingMore, hasMore, error, moreError, loadMore,
           tag, postId, openTag, openPost, clearFilter, baseUrl, tagUrl, postUrl,
@@ -1286,7 +1399,9 @@
           hoyMode, setHoyMode, hoyUrlFor,
           dia, todayStr, prevDay, nextDay, diaLabel, diaUrl, openDay, pickDay,
           unlockId, unlockKey, unlockBusy, unlockError, openUnlock, unlock, relock,
-          user, loginEmail, loginPass, loginBusy, loginMsg, login, logout, entrarUrl
+          user, loginEmail, loginPass, loginBusy, loginMsg, login, logout, entrarUrl,
+          MAX, editId, editText, editBusy, startEdit, cancelEdit, saveEdit,
+          deleteId, deleteBusy, askDelete, removePost, rowError
         }
       }
     }).mount('#app')
