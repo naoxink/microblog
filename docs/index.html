@@ -564,6 +564,7 @@
               </form>
               <button v-else type="button" class="expand-btn" @click="openUnlock(post.id)">Descifrar</button>
             </div>
+          
             <template v-else>
               <form v-if="editId === post.id && user" class="edit" @submit.prevent="saveEdit(post)">
                 <textarea v-model="editText" aria-label="Editar publicación"
@@ -576,10 +577,14 @@
                   <button type="button" class="expand-btn" style="color: var(--muted)" @click="cancelEdit">Cancelar</button>
                 </div>
               </form>
+          
               <template v-else>
-                <!-- aquí van tal cual el <div class="text" ...> y el botón "Ver completa" que ya tienes -->
+                <div class="text" :data-id="post.id" :class="{ clamped: isClamped(post.id) }"><component :is="b.quote ? 'blockquote' : 'div'" v-for="(b, bi) in post.blocks" :key="bi" :class="{ quote: b.quote }"><template v-for="(part, i) in b.parts" :key="i"><a v-if="part.tag" class="tag" :class="{ active: part.tag.toLowerCase() === tag }" :href="tagUrl(part.tag)" @click="openTag(part.tag, $event)">{{ part.text }}</a><a v-else-if="part.href" class="link" :class="{ own: part.own }" :href="part.href" target="_blank" rel="noopener noreferrer" :title="part.href">{{ part.text }}</a><template v-else>{{ part.text }}</template></template></component></div>
+                <button v-if="canExpand(post.id)" type="button" class="expand-btn"
+                        aria-expanded="false" @click="expand(post.id)">Ver completa</button>
               </template>
             </template>
+          
             <div class="meta">
               <a class="permalink" :href="postUrl(post.id)" @click="openPost(post.id, $event)">
                 <time :datetime="post.created_at" :title="fullDate(post.created_at)">{{ displayDate(post.created_at) }}</time>
@@ -589,6 +594,7 @@
                 {{ copiedId === post.id ? 'Enlace copiado' : 'Compartir' }}
               </button>
               <button v-if="post.decrypted" type="button" class="share-btn" @click="relock(post)">Ocultar</button>
+          
               <template v-if="user">
                 <button v-if="!post.encrypted && !post.decrypted && editId !== post.id" type="button"
                         class="share-btn" @click="startEdit(post)">Editar</button>
@@ -602,6 +608,7 @@
                 <button v-else type="button" class="share-btn" @click="askDelete(post.id)">Eliminar</button>
               </template>
             </div>
+          
             <p v-if="rowError.id === post.id" class="state error" role="alert">{{ rowError.msg }}</p>
           </li>
         </ol>
